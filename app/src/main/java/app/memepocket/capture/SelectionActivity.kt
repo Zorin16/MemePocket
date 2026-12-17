@@ -3,7 +3,15 @@ package app.memepocket.capture
 import android.graphics.Bitmap
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.slideInVertically
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -20,6 +28,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -29,8 +38,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -118,6 +129,24 @@ private fun SelectionScreen(
     val density = LocalDensity.current
     val handleRadiusPx = with(density) { 34.dp.toPx() }
 
+    // Back cancels the clip instead of leaving a stale frozen screen.
+    BackHandler { onCancel() }
+
+    // Entrance choreography: frozen screen fades in, corner handles pop,
+    // hint + toolbar slide in. All under ~350 ms.
+    var entered by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { entered = true }
+    val imageAlpha by animateFloatAsState(
+        targetValue = if (entered) 1f else 0f,
+        animationSpec = tween(280),
+        label = "frozenFade",
+    )
+    val handlePop by animateFloatAsState(
+        targetValue = if (entered) 1f else 0f,
+        animationSpec = tween(340),
+        label = "handlePop",
+    )
+
     BoxWithConstraints(modifier = Modifier.fillMaxSize().background(Color.Black)) {
         val viewW = with(density) { maxWidth.toPx() }
         val viewH = with(density) { maxHeight.toPx() }
@@ -157,7 +186,7 @@ private fun SelectionScreen(
             bitmap = imageBitmap,
             contentDescription = "Frozen screen — drag to select the meme",
             contentScale = ContentScale.FillBounds,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().alpha(imageAlpha),
         )
 
         Canvas(
@@ -237,29 +266,44 @@ private fun SelectionScreen(
                 selection.topLeft, selection.topRight,
                 selection.bottomLeft, selection.bottomRight,
             )
+            val pop = 0.4f + 0.6f * handlePop
             for (corner in corners) {
-                drawCircle(color = Cream, radius = 17f, center = corner)
-                drawCircle(color = Ink, radius = 17f, center = corner, style = Stroke(width = 4f))
-                drawCircle(color = Coral, radius = 6f, center = corner)
+                drawCircle(color = Cream, radius = 17f * pop, center = corner)
+                drawCircle(
+                    color = Ink,
+                    radius = 17f * pop,
+                    center = corner,
+                    style = Stroke(width = 4f),
+                )
+                drawCircle(color = Coral, radius = 6f * pop, center = corner)
             }
         }
 
-        Text(
-            text = "Drag to select the meme",
-            color = Ink,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .padding(top = 36.dp)
-                .background(Sunny, RoundedCornerShape(50))
-                .border(2.dp, Ink, RoundedCornerShape(50))
-                .padding(horizontal = 16.dp, vertical = 7.dp),
-        )
+        AnimatedVisibility(
+            visible = entered,
+            enter = fadeIn(tween(260)) + slideInVertically(tween(300)) { -it / 2 },
+            modifier = Modifier.align(Alignment.TopCenter),
+        ) {
+            Text(
+                text = "Drag to select the meme",
+                color = Ink,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier
+                    .padding(top = 36.dp)
+                    .background(Sunny, RoundedCornerShape(50))
+                    .border(2.dp, Ink, RoundedCornerShape(50))
+                    .padding(horizontal = 16.dp, vertical = 7.dp),
+            )
+        }
 
+        AnimatedVisibility(
+            visible = entered,
+            enter = fadeIn(tween(280)) + slideInVertically(tween(320)) { it / 2 },
+            modifier = Modifier.align(Alignment.BottomCenter),
+        ) {
         Row(
             modifier = Modifier
-                .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .padding(horizontal = 14.dp, vertical = 26.dp)
                 .background(Cream, RoundedCornerShape(22.dp))
@@ -279,16 +323,28 @@ private fun SelectionScreen(
             }
             ToolbarButton("Cancel", Color.White) { onCancel() }
         }
+        }
     }
 }
 
 @Composable
 private fun ToolbarButton(label: String, background: Color, onClick: () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.92f else 1f,
+        animationSpec = tween(120),
+        label = "toolbarPress",
+    )
     Box(
         modifier = Modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .background(background, RoundedCornerShape(14.dp))
             .border(2.dp, Ink, RoundedCornerShape(14.dp))
-            .clickable { onClick() }
+            .clickable(interactionSource = interaction, indication = null) { onClick() }
             .padding(horizontal = 18.dp, vertical = 11.dp),
         contentAlignment = Alignment.Center,
     ) {

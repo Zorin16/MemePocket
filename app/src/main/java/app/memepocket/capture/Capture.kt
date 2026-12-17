@@ -286,7 +286,7 @@ object PreviewOverlay {
         val appContext = context.applicationContext
         if (!Settings.canDrawOverlays(appContext)) return
         handler.post {
-            dismiss(appContext)
+            removeNow(appContext)
             val density = appContext.resources.displayMetrics.density
             fun px(v: Int) = (v * density).toInt()
 
@@ -372,6 +372,19 @@ object PreviewOverlay {
             try {
                 wm.addView(card, params)
                 view = card
+                // Slide up + fade in, sticker-style.
+                card.alpha = 0f
+                card.translationY = dp(appContext, 70).toFloat()
+                card.scaleX = 0.94f
+                card.scaleY = 0.94f
+                card.animate()
+                    .alpha(1f)
+                    .translationY(0f)
+                    .scaleX(1f)
+                    .scaleY(1f)
+                    .setDuration(300)
+                    .setInterpolator(android.view.animation.DecelerateInterpolator())
+                    .start()
                 val runnable = Runnable { dismiss(appContext) }
                 dismissRunnable = runnable
                 handler.postDelayed(runnable, seconds.coerceIn(2, 15) * 1000L)
@@ -381,6 +394,7 @@ object PreviewOverlay {
         }
     }
 
+    /** Animated dismiss: slide down + fade, then remove the window. */
     fun dismiss(context: Context) {
         val appContext = context.applicationContext
         handler.post {
@@ -388,12 +402,35 @@ object PreviewOverlay {
             dismissRunnable = null
             val current = view ?: return@post
             view = null
-            try {
-                val wm = appContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-                wm.removeView(current)
-            } catch (e: Exception) {
-                // Already gone (process / window manager race) — nothing to do.
-            }
+            current.animate()
+                .alpha(0f)
+                .translationY(dp(appContext, 60).toFloat())
+                .scaleX(0.95f)
+                .scaleY(0.95f)
+                .setDuration(220)
+                .setInterpolator(android.view.animation.AccelerateInterpolator())
+                .withEndAction { removeView(appContext, current) }
+                .start()
+            // Safety net if the animation never runs (window detached).
+            handler.postDelayed({ removeView(appContext, current) }, 400)
+        }
+    }
+
+    private fun removeNow(context: Context) {
+        dismissRunnable?.let { handler.removeCallbacks(it) }
+        dismissRunnable = null
+        val current = view ?: return
+        view = null
+        current.animate().cancel()
+        removeView(context, current)
+    }
+
+    private fun removeView(context: Context, target: View) {
+        try {
+            val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+            wm.removeView(target)
+        } catch (e: Exception) {
+            // Already gone (process / window manager race) — nothing to do.
         }
     }
 }
