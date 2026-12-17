@@ -1,0 +1,20 @@
+<resources>
+    <!-- Warm cream paper base so the window never flashes white on launch. -->
+    <style name="Theme.MemePocket" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#FFF6E5</item>
+        <item name="android:statusBarColor">#FFF6E5</item>
+        <item name="android:navigationBarColor">#FFF6E5</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+
+    <!-- Selection / permission / trampoline activities float over the app
+         the user is browsing instead of replacing it. -->
+    <style name="Theme.MemePocket.Transparent" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowDisablePreview">true</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+</resources>

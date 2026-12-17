@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">MemePocket</string>
+    <string name="accessibility_label">MemePocket capture</string>
+    <string name="accessibility_description">Optional booster for MemePocket: takes an instant screenshot when you trigger a capture, listens for the volume-key shortcut you chose, and notes which app you captured from (for example Reddit or Facebook) so memes are tagged. It does not read your screen content, your messages, or anything you type. MemePocket also works without this service, using the floating bubble, assistant gesture, or Quick Settings tile.</string>
+    <string name="tile_label">Clip meme</string>
+    <string name="made_by">Made by Zayn Stark</string>
+</resources>
