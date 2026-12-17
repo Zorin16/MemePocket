@@ -63,12 +63,32 @@
             android:theme="@style/Theme.MemePocket.Transparent" />
 
         <!-- Transparent trampoline used by the QS tile / notification action
-             so the shade collapses before the selection UI appears. -->
+             so the shade collapses before the selection UI appears. Also
+             the entry point for assist invocations: vivo's physical Smart
+             Button only offers "Google Assistant / Google Search / None",
+             and on most vivo builds choosing Google Assistant routes to
+             the default assistant — so with MemePocket as default
+             assistant, pressing the Smart Button lands here and clips.
+             Normal launcher opens still go to MainActivity (the vault). -->
         <activity
             android:name=".capture.CaptureActivity"
             android:excludeFromRecents="true"
-            android:exported="false"
-            android:theme="@style/Theme.MemePocket.Transparent" />
+            android:exported="true"
+            android:label="@string/app_name"
+            android:theme="@style/Theme.MemePocket.Transparent">
+            <intent-filter>
+                <action android:name="android.intent.action.ASSIST" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VOICE_COMMAND" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEARCH_LONG_PRESS" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
 
         <!-- Shares meme images (and the OTA update APK) with other apps. -->
         <provider
