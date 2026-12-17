@@ -4,6 +4,35 @@ All notable changes to MemePocket are documented here. Versions follow the
 GitHub Release tags (`v<versionName>`), which is also what the in-app OTA
 updater compares against.
 
+## [1.1.0] — 2026-12-17
+
+First on-device feedback round (vivo). Made by Zayn Stark.
+
+### Fixed
+- System Back now walks back through the app — meme detail returns to the
+  Pocket grid, multi-select cancels, Trash/Settings return to Pocket —
+  instead of closing MemePocket.
+- Floating bubble reliability: if the foreground-service start is refused
+  (seen on vivo), MemePocket retries with a fallback start, restarts the
+  bubble on launch/resume and after returning from permission settings,
+  and Capture Health now shows the real reason plus a working **Start**
+  button instead of a silent "Bubble is off".
+- Detail metadata chips wrap onto multiple lines instead of running off
+  the right edge; long source-app labels on grid cards ellipsize cleanly.
+
+### Added
+- **Smart Button (vivo) trigger guide** in Shortcuts: make MemePocket the
+  default assistant, point the Smart Button press action at "Google
+  Assistant", and the physical button clips memes on builds that route to
+  the default assistant. Assist/voice-command invocations now start a
+  capture directly. The guide is honest about builds that bypass the
+  default assistant.
+- **Animations everywhere:** direction-aware tab slides, detail pop
+  open/close, card fade/scale-in with press feedback, bottom-nav bounce,
+  animated health pill/status colors, selection toolbar slide-up with
+  popping corner handles, floating preview slide/fade, and a bubble
+  pop-in with tap pulse. All short (200–350 ms), nothing looping.
+
 ## [1.0.0] — 2026-12-17
 
 First release. Made by Zayn Stark.

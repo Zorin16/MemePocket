@@ -47,6 +47,7 @@ Several can be on at once; pick what fits your phone and habits.
 |---|---|---|---|
 | Floating bubble | Tap the ✂ bubble (long-press opens the app, drag to move) | No | Restarts itself if it was on |
 | Default assistant | Long-press home / assistant gesture | No | Yes — the role is remembered |
+| Smart Button (vivo) | Physical Smart/AI button, set to "Google Assistant" with MemePocket as default assistant | No | Yes — the role is remembered |
 | Quick Settings tile | "Clip meme" tile in the shade | No | Yes |
 | Double Volume Down | Press Vol− twice quickly | Yes | Only while the service stays on |
 | Volume Up + Down | Press both volume keys together | Yes | Only while the service stays on |
@@ -66,6 +67,19 @@ Note: Volume + Power is Android's own screenshot shortcut and cannot be
 reassigned by any app, so MemePocket doesn't pretend to offer it. Making
 MemePocket the default assistant replaces Google Assistant for the assistant
 gesture; that's your choice, explained in the app before you enable it.
+
+**vivo Smart Button:** the physical Smart/AI button only offers
+"Google Assistant / Google Search / None" — apps can't claim it directly.
+But on most vivo builds, choosing "Google Assistant" routes to your
+*default* assistant, so with MemePocket in that role the Smart Button
+clips memes. Shortcuts → **Smart Button (vivo) → Set up** walks through it
+step by step. If your build still opens Google directly, it bypasses the
+default assistant and the bubble/volume triggers are the way to go — the
+app says so honestly instead of promising magic.
+
+Since v1.1.0 the whole app is animated, too: tab slides, detail pop,
+card press feedback, bubble pop-in, preview slide — short and tasteful,
+sticker-scrapbook style kept.
 
 ## UI concepts
 
