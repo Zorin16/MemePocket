@@ -1,0 +1,146 @@
+name: Build MemePocket APK
+
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ 'v*' ]
+  workflow_dispatch:
+
+# Creating/updating the GitHub Release that the in-app OTA updater reads.
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      # The repo ships gradle-wrapper.properties but no wrapper jar (it is a
+      # binary). Generate the wrapper once in CI, then build through it so
+      # local and CI builds use the exact same Gradle version.
+      - name: Generate Gradle wrapper
+        run: gradle wrapper --gradle-version 8.9
+
+      # Stable signing key for OTA: Android refuses to install an update
+      # signed with a different key than the installed app, and each
+      # Actions runner would otherwise generate a fresh debug key. The
+      # long-lived keystore is a password-protected PKCS12 file committed
+      # at keystore/memepocket-release.p12; only its strong random password
+      # and alias live in repository secrets (never commit the password).
+      # If the secrets or the keystore file are absent the build falls
+      # back to the debug APK below.
+      - name: Configure signing keystore (if secrets present)
+        id: signing
+        env:
+          MEMEPOCKET_KEYSTORE_PASSWORD: ${{ secrets.MEMEPOCKET_KEYSTORE_PASSWORD }}
+          MEMEPOCKET_KEY_ALIAS: ${{ secrets.MEMEPOCKET_KEY_ALIAS }}
+        run: |
+          if [ -n "$MEMEPOCKET_KEYSTORE_PASSWORD" ] \
+             && [ -n "$MEMEPOCKET_KEY_ALIAS" ] \
+             && [ -f "$GITHUB_WORKSPACE/keystore/memepocket-release.p12" ]; then
+            {
+              echo "KEYSTORE_PATH=$GITHUB_WORKSPACE/keystore/memepocket-release.p12"
+              echo "KEYSTORE_PASSWORD=$MEMEPOCKET_KEYSTORE_PASSWORD"
+              echo "KEY_ALIAS=$MEMEPOCKET_KEY_ALIAS"
+              # PKCS12 uses a single password for store and key.
+              echo "KEY_PASSWORD=$MEMEPOCKET_KEYSTORE_PASSWORD"
+            } >> "$GITHUB_ENV"
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+            echo "Signing secrets present; building signed release APK."
+          else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "Signing secrets or keystore file absent; building debug APK."
+          fi
+
+      - name: Build APK
+        run: |
+          if [ -n "$KEYSTORE_PATH" ]; then
+            ./gradlew assembleRelease --stacktrace
+          else
+            ./gradlew assembleDebug --stacktrace
+          fi
+
+      # OTA convention: release tag v<versionName>, asset
+      # MemePocket-v<versionName>.apk. The app compares the tag against its
+      # own versionName, so bump versionName in app/build.gradle.kts for
+      # every release you want phones to pick up.
+      - name: Read version and stage APK
+        id: version
+        env:
+          SIGNED: ${{ steps.signing.outputs.signed }}
+        run: |
+          VERSION=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts | head -1)
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          if [ "$SIGNED" = "true" ]; then
+            # The Release asset is the signed release APK so OTA updates
+            # install over previous signed builds.
+            cp app/build/outputs/apk/release/app-release.apk "MemePocket-v${VERSION}.apk"
+          else
+            cp app/build/outputs/apk/debug/app-debug.apk "MemePocket-v${VERSION}.apk"
+          fi
+          ls -lh "MemePocket-v${VERSION}.apk"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MemePocket-apk
+          path: MemePocket-v${{ steps.version.outputs.version }}.apk
+          if-no-files-found: error
+
+      # Create the release if it does not exist, otherwise refresh its
+      # notes and replace the APK asset (--clobber). Re-running a build of
+      # the same version therefore never fails on "release already exists".
+      - name: Publish GitHub Release (OTA source)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          TAG="v${VERSION}"
+          APK="MemePocket-v${VERSION}.apk"
+          cat > release-notes.md <<EOF
+          ## MemePocket ${VERSION}
+
+          Clip memes from Reddit, Facebook, or anywhere — straight into a
+          private pocket, never your gallery.
+
+          ### Install
+          Download **${APK}** below and install it. Already have
+          MemePocket? Just open the app and update from
+          **Settings → Check for updates** — your pocket, trash and
+          settings stay exactly as they are.
+
+          ### What's inside
+          - Drag-select crop over a frozen screen, from a floating bubble,
+            the assistant gesture, a Quick Settings tile, or a volume-key
+            shortcut
+          - Auto-copy to clipboard + floating Share / Delete / Open preview
+          - Private vault with search, source tags and favorites
+          - Trash with restore, clear-all and auto-clear
+          - Capture Health screen that never fails silently, even when an
+            OEM battery manager kills the accessibility service
+          - In-app OTA updates from GitHub Releases
+
+          Made by **Zayn Stark**. See the README for setup tips and an
+          honest explanation of every permission.
+          EOF
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" \
+              --title "MemePocket ${VERSION}" --notes-file release-notes.md
+            gh release upload "$TAG" "$APK" --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$TAG" "$APK" --repo "$GITHUB_REPOSITORY" \
+              --title "MemePocket ${VERSION}" --notes-file release-notes.md
+          fi
