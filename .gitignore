@@ -1,0 +1,19 @@
+*.iml
+.gradle
+/local.properties
+/.idea
+.DS_Store
+/build
+/app/build
+/captures
+.externalNativeBuild
+.cxx
+local.properties
+*.apk
+*.aab
+# Never commit signing passwords. The password-protected keystore itself
+# (keystore/memepocket-release.p12) IS committed on purpose; only its
+# password and alias live in GitHub Actions secrets.
+*.password
+keystore.properties
+secrets.properties
