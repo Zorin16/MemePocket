@@ -9,7 +9,22 @@ import android.os.Looper
 import android.provider.Settings as AndroidSettings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -18,6 +33,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,6 +43,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -61,6 +80,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -155,10 +176,13 @@ fun MemePocketApp(activity: ComponentActivity, openMemeId: String?) {
                 settings = loaded
                 // If the user just granted overlay permission in system
                 // settings, bring the bubble up without a relaunch.
-                if (loaded.bubbleEnabled && !BubbleService.isRunning &&
+                if (loaded.bubbleEnabled && !BubbleService.isBubbleShown &&
                     AndroidSettings.canDrawOverlays(context)
                 ) {
                     BubbleService.start(context)
+                    // Re-read health once the service has had a moment to
+                    // come up, so "Bubble service" doesn't stay stale-off.
+                    Handler(Looper.getMainLooper()).postDelayed({ refresh++ }, 800)
                 }
             }
         }
@@ -168,8 +192,11 @@ fun MemePocketApp(activity: ComponentActivity, openMemeId: String?) {
 
     LaunchedEffect(Unit) {
         VaultStore.purgeExpiredTrash(context, settings.trashAutoClearDays)
-        if (settings.bubbleEnabled && Health.status(context).overlayGranted) {
+        if (settings.bubbleEnabled && Health.status(context).overlayGranted &&
+            !BubbleService.isBubbleShown
+        ) {
             BubbleService.start(context)
+            Handler(Looper.getMainLooper()).postDelayed({ refresh++ }, 800)
         }
         if (Updater.autoCheckDue(context)) checkUpdates(manual = false)
     }
@@ -186,36 +213,84 @@ fun MemePocketApp(activity: ComponentActivity, openMemeId: String?) {
     val health = remember(refresh, settings) { Health.status(context) }
     val detailItem = items.firstOrNull { it.id == detailId && !it.trashed }
 
+    // Remember the last detail item so its exit animation still has
+    // content after detailId is cleared.
+    var lastDetailItem by remember { mutableStateOf<MemeItem?>(null) }
+    LaunchedEffect(detailItem) {
+        if (detailItem != null) lastDetailItem = detailItem
+    }
+    val displayDetailItem = detailItem ?: lastDetailItem
+
+    // System Back must walk back through the app, not close it:
+    // detail -> grid, multi-select -> cancel selection, Trash/Settings ->
+    // Pocket. Only Pocket home with nothing open lets Back exit.
+    BackHandler(enabled = detailItem != null) { detailId = null }
+    BackHandler(enabled = detailItem == null && selected.isNotEmpty()) {
+        selected = emptySet()
+    }
+    BackHandler(
+        enabled = detailItem == null && selected.isEmpty() && tab != Tab.POCKET,
+    ) { tab = Tab.POCKET }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(PocketColors.Cream),
     ) {
         Box(modifier = Modifier.weight(1f)) {
+            val screenKey = if (detailItem != null) "detail" else tab.name
+            AnimatedContent(
+                targetState = screenKey,
+                transitionSpec = {
+                    val toDetail = targetState == "detail"
+                    val fromDetail = initialState == "detail"
+                    if (toDetail || fromDetail) {
+                        // Detail opens/closes with a sticker pop.
+                        (fadeIn(tween(240)) + scaleIn(tween(280), initialScale = 0.92f))
+                            .togetherWith(
+                                fadeOut(tween(200)) +
+                                    scaleOut(tween(240), targetScale = 0.94f),
+                            )
+                    } else {
+                        // Tabs slide in the direction of travel.
+                        val order = listOf(Tab.POCKET.name, Tab.TRASH.name, Tab.SETTINGS.name)
+                        val forward =
+                            order.indexOf(targetState) > order.indexOf(initialState)
+                        val dir = if (forward) 1 else -1
+                        (slideInHorizontally(tween(300)) { w -> dir * w / 4 } +
+                            fadeIn(tween(300)))
+                            .togetherWith(
+                                slideOutHorizontally(tween(300)) { w -> -dir * w / 4 } +
+                                    fadeOut(tween(220)),
+                            )
+                    }
+                },
+                label = "screenTransition",
+            ) { key ->
             when {
-                detailItem != null -> DetailScreen(
-                    item = detailItem,
+                key == "detail" && displayDetailItem != null -> DetailScreen(
+                    item = displayDetailItem,
                     onBack = { detailId = null },
-                    onShare = { CaptureController.share(context, listOf(detailItem)) },
+                    onShare = { CaptureController.share(context, listOf(displayDetailItem)) },
                     onCopy = {
-                        if (CaptureController.copyToClipboard(context, detailItem)) {
+                        if (CaptureController.copyToClipboard(context, displayDetailItem)) {
                             toast("Copied to clipboard")
                         } else {
                             toast("Copy failed")
                         }
                     },
                     onFavorite = {
-                        VaultStore.setFavorite(context, detailItem.id, !detailItem.favorite)
+                        VaultStore.setFavorite(context, displayDetailItem.id, !displayDetailItem.favorite)
                         refresh++
                     },
                     onTrash = {
-                        VaultStore.moveToTrash(context, listOf(detailItem.id))
+                        VaultStore.moveToTrash(context, listOf(displayDetailItem.id))
                         detailId = null
                         refresh++
                         toast("Moved to Trash")
                     },
                 )
-                tab == Tab.POCKET -> PocketScreen(
+                key == Tab.POCKET.name -> PocketScreen(
                     items = items.filter { !it.trashed },
                     health = health,
                     search = search,
@@ -244,7 +319,7 @@ fun MemePocketApp(activity: ComponentActivity, openMemeId: String?) {
                     },
                     onClearSelection = { selected = emptySet() },
                 )
-                tab == Tab.TRASH -> TrashScreen(
+                key == Tab.TRASH.name -> TrashScreen(
                     items = items.filter { it.trashed },
                     trashDays = settings.trashAutoClearDays,
                     onRestore = {
@@ -271,9 +346,16 @@ fun MemePocketApp(activity: ComponentActivity, openMemeId: String?) {
                     toast = { toast(it) },
                 )
             }
+            }
         }
 
-        if (detailItem == null) {
+        AnimatedVisibility(
+            visible = detailItem == null,
+            enter = fadeIn(tween(240)) +
+                androidx.compose.animation.slideInVertically(tween(280)) { it / 2 },
+            exit = fadeOut(tween(180)) +
+                androidx.compose.animation.slideOutVertically(tween(220)) { it / 2 },
+        ) {
             BottomNav(tab = tab, trashCount = items.count { it.trashed }) { tab = it }
         }
     }
@@ -374,11 +456,23 @@ private fun StickerButton(
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.93f else 1f,
+        animationSpec = tween(120),
+        label = "buttonPress",
+    )
+    val bg by animateColorAsState(background, tween(220), label = "buttonBg")
     Box(
         modifier = modifier
-            .background(background, RoundedCornerShape(14.dp))
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .background(bg, RoundedCornerShape(14.dp))
             .border(2.dp, PocketColors.Ink, RoundedCornerShape(14.dp))
-            .clickable { onClick() }
+            .clickable(interactionSource = interaction, indication = null) { onClick() }
             .padding(horizontal = 16.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -431,15 +525,35 @@ private fun BottomNav(tab: Tab, trashCount: Int, onSelect: (Tab) -> Unit) {
 
 @Composable
 private fun NavItem(label: String, glyph: String, selected: Boolean, onClick: () -> Unit) {
+    val bg by animateColorAsState(
+        targetValue = if (selected) PocketColors.Sunny else Color.Transparent,
+        animationSpec = tween(240),
+        label = "navBg",
+    )
+    val glyphScale by animateFloatAsState(
+        targetValue = if (selected) 1.18f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium,
+        ),
+        label = "navGlyph",
+    )
     Column(
         modifier = Modifier
             .clip(RoundedCornerShape(18.dp))
-            .background(if (selected) PocketColors.Sunny else Color.Transparent)
+            .background(bg)
             .clickable { onClick() }
             .padding(horizontal = 20.dp, vertical = 7.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text(glyph, fontSize = 18.sp)
+        Text(
+            glyph,
+            fontSize = 18.sp,
+            modifier = Modifier.graphicsLayer {
+                scaleX = glyphScale
+                scaleY = glyphScale
+            },
+        )
         Text(
             label,
             fontSize = 12.sp,
@@ -508,12 +622,18 @@ private fun PocketScreen(
                 fontSize = 28.sp,
                 fontWeight = FontWeight.ExtraBold,
             )
+            val pillColor by animateColorAsState(
+                targetValue = if (health.captureReady) {
+                    PocketColors.GreenSoft
+                } else {
+                    PocketColors.CoralSoft
+                },
+                animationSpec = tween(300),
+                label = "healthPill",
+            )
             Box(
                 modifier = Modifier
-                    .background(
-                        if (health.captureReady) PocketColors.GreenSoft else PocketColors.CoralSoft,
-                        RoundedCornerShape(50),
-                    )
+                    .background(pillColor, RoundedCornerShape(50))
                     .border(2.dp, PocketColors.Ink, RoundedCornerShape(50))
                     .clickable { onHealthTap() }
                     .padding(horizontal = 12.dp, vertical = 6.dp),
@@ -554,7 +674,13 @@ private fun PocketScreen(
         }
         Spacer(Modifier.height(12.dp))
 
-        if (selected.isNotEmpty()) {
+        AnimatedVisibility(
+            visible = selected.isNotEmpty(),
+            enter = fadeIn(tween(220)) +
+                androidx.compose.animation.expandVertically(tween(260)),
+            exit = fadeOut(tween(180)) +
+                androidx.compose.animation.shrinkVertically(tween(220)),
+        ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -574,8 +700,8 @@ private fun PocketScreen(
                     StickerButton("Cancel", Color.White) { onClearSelection() }
                 }
             }
-            Spacer(Modifier.height(12.dp))
         }
+        if (selected.isNotEmpty()) Spacer(Modifier.height(12.dp))
 
         if (visible.isEmpty()) {
             Column(
@@ -628,14 +754,47 @@ private fun PocketScreen(
                         1f
                     }
                     val isSelected = item.id in selected
+                    var appeared by remember(item.id) { mutableStateOf(false) }
+                    LaunchedEffect(item.id) { appeared = true }
+                    val appearScale by animateFloatAsState(
+                        targetValue = if (appeared) 1f else 0.9f,
+                        animationSpec = tween(300),
+                        label = "cardAppear",
+                    )
+                    val appearAlpha by animateFloatAsState(
+                        targetValue = if (appeared) 1f else 0f,
+                        animationSpec = tween(300),
+                        label = "cardFade",
+                    )
+                    val cardInteraction = remember(item.id) { MutableInteractionSource() }
+                    val cardPressed by cardInteraction.collectIsPressedAsState()
+                    val pressScale by animateFloatAsState(
+                        targetValue = if (cardPressed) 0.96f else 1f,
+                        animationSpec = tween(120),
+                        label = "cardPress",
+                    )
+                    val cardBg by animateColorAsState(
+                        targetValue = if (isSelected) {
+                            PocketColors.AmberSoft
+                        } else {
+                            PocketColors.Paper
+                        },
+                        animationSpec = tween(220),
+                        label = "cardBg",
+                    )
                     Box(
                         modifier = Modifier
-                            .stickerCard(
-                                if (isSelected) PocketColors.AmberSoft else PocketColors.Paper,
-                                18,
-                            )
+                            .graphicsLayer {
+                                val s = appearScale * pressScale
+                                scaleX = s
+                                scaleY = s
+                                alpha = appearAlpha
+                            }
+                            .stickerCard(cardBg, 18)
                             .padding(6.dp)
                             .combinedClickable(
+                                interactionSource = cardInteraction,
+                                indication = null,
                                 onClick = {
                                     if (selected.isNotEmpty()) onToggleSelect(item.id)
                                     else onOpen(item.id)
@@ -662,19 +821,34 @@ private fun PocketScreen(
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = PocketColors.Ink,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier
+                                        .weight(1f, fill = false)
                                         .background(PocketColors.TealSoft, RoundedCornerShape(50))
                                         .padding(horizontal = 8.dp, vertical = 3.dp),
                                 )
                                 if (item.favorite) {
+                                    Spacer(Modifier.width(6.dp))
                                     Text("♥", color = PocketColors.Coral, fontSize = 15.sp)
                                 }
                             }
                         }
-                        if (isSelected) {
+                        AnimatedVisibility(
+                            visible = isSelected,
+                            enter = scaleIn(
+                                spring(
+                                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                                    stiffness = Spring.StiffnessMedium,
+                                ),
+                                initialScale = 0.4f,
+                            ) + fadeIn(tween(150)),
+                            exit = scaleOut(tween(150), targetScale = 0.4f) +
+                                fadeOut(tween(150)),
+                            modifier = Modifier.align(Alignment.TopEnd),
+                        ) {
                             Box(
                                 modifier = Modifier
-                                    .align(Alignment.TopEnd)
                                     .size(28.dp)
                                     .background(PocketColors.Sunny, CircleShape)
                                     .border(2.dp, PocketColors.Ink, CircleShape),
@@ -692,12 +866,14 @@ private fun PocketScreen(
 
 @Composable
 private fun FilterChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    val bg by animateColorAsState(
+        targetValue = if (selected) PocketColors.Sunny else PocketColors.Paper,
+        animationSpec = tween(220),
+        label = "chipBg",
+    )
     Box(
         modifier = Modifier
-            .background(
-                if (selected) PocketColors.Sunny else PocketColors.Paper,
-                RoundedCornerShape(50),
-            )
+            .background(bg, RoundedCornerShape(50))
             .border(2.dp, PocketColors.Ink, RoundedCornerShape(50))
             .clickable { onClick() }
             .padding(horizontal = 14.dp, vertical = 7.dp),
@@ -715,6 +891,7 @@ private fun FilterChip(label: String, selected: Boolean, onClick: () -> Unit) {
 // Detail
 // ---------------------------------------------------------------------------
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DetailScreen(
     item: MemeItem,
@@ -758,9 +935,10 @@ private fun DetailScreen(
             )
         }
         Spacer(Modifier.height(12.dp))
-        Row(
-            modifier = Modifier.horizontalScroll(rememberScrollState()),
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             MetaChip("From ${item.sourceApp}")
             MetaChip(formatDate(item.createdAt))
@@ -1006,9 +1184,13 @@ private fun SettingsScreen(
                     label = "Default assistant",
                     ok = health.assistantHeld,
                     detail = if (health.assistantHeld) {
-                        "Assistant gesture clips a meme — survives restarts. Keep the bubble permission on too, so the crop screen can appear."
+                        "Assistant gesture clips a meme — and on vivo phones the " +
+                            "Smart Button will clip memes too (set it to Google " +
+                            "Assistant in Smart Button settings). Survives restarts; " +
+                            "keep the bubble permission on so the crop screen can appear."
                     } else {
-                        "Optional. Replaces Google Assistant with meme capture."
+                        "Optional. Replaces Google Assistant with meme capture — " +
+                            "this is also what makes vivo's Smart Button clip memes."
                     },
                     actionLabel = if (health.assistantHeld) "Done" else "Set up",
                 ) {
@@ -1027,13 +1209,35 @@ private fun SettingsScreen(
                 HealthRow(
                     label = "Bubble service",
                     ok = health.bubbleRunning,
-                    detail = if (health.bubbleRunning) {
-                        "Bubble is on screen and ready"
-                    } else {
-                        "Bubble is off — turn it on under Shortcuts"
+                    detail = when {
+                        health.bubbleRunning -> "Bubble is on screen and ready"
+                        health.bubbleEnabled && health.overlayGranted ->
+                            "Bubble is switched on but not running." +
+                                (health.bubbleError?.let { " Reason: $it" } ?: "") +
+                                " Tap Start to bring it up now."
+                        health.bubbleEnabled ->
+                            "Bubble is on, but “Display over other apps” is not allowed yet"
+                        else -> "Bubble is off — turn it on under Shortcuts"
                     },
-                    actionLabel = "Refresh",
-                ) { onRefresh() }
+                    actionLabel = if (health.bubbleRunning) "Refresh" else "Start",
+                ) {
+                    if (!health.bubbleRunning && health.bubbleEnabled &&
+                        health.overlayGranted
+                    ) {
+                        val started = BubbleService.start(context)
+                        toast(
+                            if (started) {
+                                "Starting bubble — check the screen edge"
+                            } else {
+                                "Couldn't start the bubble — see the reason above"
+                            },
+                        )
+                        // Give the service a moment, then re-read health so
+                        // the row reflects reality, not the pre-start state.
+                        Handler(Looper.getMainLooper()).postDelayed({ onRefresh() }, 700)
+                    }
+                    onRefresh()
+                }
 
                 Spacer(Modifier.height(6.dp))
                 Row(
@@ -1076,8 +1280,16 @@ private fun SettingsScreen(
                     onSettingsChange(settings.copy(bubbleEnabled = enabled))
                     if (enabled) {
                         if (health.overlayGranted) {
-                            BubbleService.start(context)
-                            toast("Bubble on — look at the screen edge")
+                            val started = BubbleService.start(context)
+                            toast(
+                                if (started) {
+                                    "Bubble on — look at the screen edge"
+                                } else {
+                                    "Bubble couldn't start — check Capture Health"
+                                },
+                            )
+                            Handler(Looper.getMainLooper())
+                                .postDelayed({ onRefresh() }, 700)
                         } else {
                             toast("Allow “Display over other apps” first")
                             Health.openOverlaySettings(context)
@@ -1109,7 +1321,33 @@ private fun SettingsScreen(
                         Health.openAccessibilitySettings(context)
                     }
                 }
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(10.dp))
+                SmartButtonGuide(
+                    assistantHeld = health.assistantHeld,
+                    onMakeAssistant = {
+                        val intent = Health.assistantRequestIntent(context)
+                        if (intent != null) {
+                            try {
+                                assistantLauncher.launch(intent)
+                            } catch (e: Exception) {
+                                toast("Couldn't open assistant settings")
+                            }
+                        } else {
+                            toast("MemePocket is already your assistant ✓")
+                        }
+                    },
+                    onOpenSmartButtonSettings = {
+                        val opened = Health.openSmartButtonSettings(context)
+                        toast(
+                            if (opened) {
+                                "Set the Smart Button press to Google Assistant"
+                            } else {
+                                "In Settings, search “Smart Button”"
+                            },
+                        )
+                    },
+                )
+                Spacer(Modifier.height(10.dp))
                 Text(
                     "Default Assistant: set it up in Capture Health above. " +
                         "Quick Settings tile: pull down the shade, edit tiles, " +
@@ -1315,13 +1553,15 @@ private fun HealthRow(
             .padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        val statusColor by animateColorAsState(
+            targetValue = if (ok) PocketColors.GreenSoft else PocketColors.CoralSoft,
+            animationSpec = tween(300),
+            label = "healthStatus",
+        )
         Box(
             modifier = Modifier
                 .size(30.dp)
-                .background(
-                    if (ok) PocketColors.GreenSoft else PocketColors.CoralSoft,
-                    CircleShape,
-                )
+                .background(statusColor, CircleShape)
                 .border(2.dp, PocketColors.Ink, CircleShape),
             contentAlignment = Alignment.Center,
         ) {
@@ -1369,5 +1609,90 @@ private fun ToggleRow(
                 uncheckedTrackColor = PocketColors.Muted,
             ),
         )
+    }
+}
+
+
+@Composable
+private fun SmartButtonGuide(
+    assistantHeld: Boolean,
+    onMakeAssistant: () -> Unit,
+    onOpenSmartButtonSettings: () -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .stickerCard(PocketColors.AmberSoft, 18)
+            .padding(12.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    "Smart Button (vivo) 🔘",
+                    fontWeight = FontWeight.Bold,
+                    color = PocketColors.Ink,
+                    fontSize = 14.sp,
+                )
+                Text(
+                    if (assistantHeld) {
+                        "Assistant role held — set the Smart Button to " +
+                            "“Google Assistant” and it clips memes."
+                    } else {
+                        "Use the physical Smart/AI button to clip memes."
+                    },
+                    fontSize = 12.sp,
+                    color = PocketColors.Muted,
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            StickerButton(if (expanded) "Hide" else "Set up", PocketColors.Sunny) {
+                expanded = !expanded
+            }
+        }
+        AnimatedVisibility(
+            visible = expanded,
+            enter = fadeIn(tween(220)) +
+                androidx.compose.animation.expandVertically(tween(280)),
+            exit = fadeOut(tween(180)) +
+                androidx.compose.animation.shrinkVertically(tween(240)),
+        ) {
+            Column {
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    "1. Make MemePocket your default assistant (button below).\n" +
+                        "2. Open phone Settings → Smart Button and set the press " +
+                        "action to “Google Assistant”. On most vivo builds that " +
+                        "routes to your default assistant — MemePocket.\n" +
+                        "3. Press the Smart Button anywhere to clip a meme.",
+                    fontSize = 13.sp,
+                    color = PocketColors.Ink,
+                )
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StickerButton(
+                        if (assistantHeld) "✓ Assistant set" else "1. Make assistant",
+                        PocketColors.TealSoft,
+                    ) { onMakeAssistant() }
+                    StickerButton("2. Smart Button settings", PocketColors.Sunny) {
+                        onOpenSmartButtonSettings()
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "Honest note: vivo doesn't let apps claim the Smart Button " +
+                        "directly — it only offers Google Assistant / Google " +
+                        "Search / None. If your phone still opens Google after " +
+                        "these steps, that build bypasses the default assistant; " +
+                        "use the bubble or volume shortcut instead.",
+                    fontSize = 12.sp,
+                    color = PocketColors.Muted,
+                )
+            }
+        }
     }
 }
