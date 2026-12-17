@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- Meme images shared / copied to the clipboard from the private vault. -->
+    <files-path name="memes" path="memes/" />
+    <!-- OTA update APKs are downloaded here before handing to the installer. -->
+    <cache-path name="updates" path="updates/" />
+</paths>

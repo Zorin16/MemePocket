@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <!-- Memes are personal; keep them out of cloud backup. Settings may back up. -->
+    <exclude domain="file" path="memes/" />
+    <exclude domain="file" path="memes.json" />
+</full-backup-content>
