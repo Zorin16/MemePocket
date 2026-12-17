@@ -834,7 +834,10 @@ private fun PocketScreen(
                                 }
                             }
                         }
-                        AnimatedVisibility(
+                        // Fully qualified: inside this Box nested in a Column,
+                        // the unqualified name resolves to the ColumnScope
+                        // overload, which cannot be called here.
+                        androidx.compose.animation.AnimatedVisibility(
                             visible = isSelected,
                             enter = scaleIn(
                                 spring(
