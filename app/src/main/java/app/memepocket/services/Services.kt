@@ -81,27 +81,60 @@ class BubbleService : Service() {
     private fun startAsForeground() {
         ensureChannel(this)
         val notification = buildNotification(this)
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                startForeground(
-                    NOTIFICATION_ID,
-                    notification,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
-                )
-            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                startForeground(NOTIFICATION_ID, notification, 0)
-            } else {
-                startForeground(NOTIFICATION_ID, notification)
-            }
-        } catch (e: Exception) {
-            // If the system refuses the FGS (rare OEM rules), still try to
-            // show the bubble; the health screen will report the state.
+        // Some OEM builds (vivo/FuntouchOS in particular) reject the
+        // specialUse type or are picky about how it is requested. If
+        // startForeground throws after startForegroundService(), Android
+        // kills the service a few seconds later and the bubble silently
+        // vanishes — the exact bug seen on-device in v1.0.0. So try the
+        // typed call first, then fall back to the plain call (which uses
+        // the manifest-declared type), and record any failure so the
+        // Capture Health screen can show the real reason instead of a
+        // vague "Bubble is off".
+        val attempts: List<() -> Unit> = if (
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+        ) {
+            listOf(
+                {
+                    startForeground(
+                        NOTIFICATION_ID,
+                        notification,
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
+                    )
+                },
+                { startForeground(NOTIFICATION_ID, notification) },
+            )
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            listOf(
+                { startForeground(NOTIFICATION_ID, notification, 0) },
+                { startForeground(NOTIFICATION_ID, notification) },
+            )
+        } else {
+            listOf({ startForeground(NOTIFICATION_ID, notification) })
         }
+        var lastFailure: Exception? = null
+        for (attempt in attempts) {
+            try {
+                attempt()
+                lastError = null
+                return
+            } catch (e: Exception) {
+                lastFailure = e
+            }
+        }
+        lastError = "Foreground service refused: " +
+            (lastFailure?.message ?: lastFailure?.javaClass?.simpleName ?: "unknown error")
     }
 
     private fun showBubble() {
-        if (!Settings.canDrawOverlays(this)) return
-        if (bubbleView != null) return
+        if (!Settings.canDrawOverlays(this)) {
+            lastError = "“Display over other apps” permission is not granted"
+            isBubbleShown = false
+            return
+        }
+        if (bubbleView != null) {
+            isBubbleShown = true
+            return
+        }
         val density = resources.displayMetrics.density
         fun px(v: Int) = (v * density).toInt()
 
@@ -149,6 +182,7 @@ class BubbleService : Service() {
             val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    view.animate().scaleX(0.86f).scaleY(0.86f).setDuration(90).start()
                     downX = event.rawX
                     downY = event.rawY
                     startX = layoutParams.x
@@ -177,6 +211,12 @@ class BubbleService : Service() {
                     true
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    view.animate()
+                        .scaleX(1.12f).scaleY(1.12f).setDuration(110)
+                        .withEndAction {
+                            view.animate().scaleX(1f).scaleY(1f).setDuration(130).start()
+                        }
+                        .start()
                     handler.removeCallbacks(longPressRunnable)
                     if (!moved && !longPressed && event.actionMasked == MotionEvent.ACTION_UP) {
                         CaptureController.startCapture(this)
@@ -202,12 +242,29 @@ class BubbleService : Service() {
             val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
             wm.addView(bubble, layoutParams)
             bubbleView = bubble
+            isBubbleShown = true
+            lastError = null
+            // Gentle pop-in so the bubble feels alive, not teleported.
+            bubble.scaleX = 0.55f
+            bubble.scaleY = 0.55f
+            bubble.alpha = 0f
+            bubble.animate()
+                .scaleX(1f)
+                .scaleY(1f)
+                .alpha(1f)
+                .setDuration(260)
+                .setInterpolator(android.view.animation.OvershootInterpolator(1.6f))
+                .start()
         } catch (e: Exception) {
             bubbleView = null
+            isBubbleShown = false
+            lastError = "Couldn't show the bubble window: " +
+                (e.message ?: e.javaClass.simpleName)
         }
     }
 
     private fun removeBubble() {
+        isBubbleShown = false
         val view = bubbleView ?: return
         bubbleView = null
         try {
@@ -232,12 +289,34 @@ class BubbleService : Service() {
         @Volatile var isRunning: Boolean = false
             private set
 
-        fun start(context: Context) {
+        /** True only when the bubble window is actually on screen. */
+        @Volatile var isBubbleShown: Boolean = false
+            private set
+
+        /** Last start/show failure, surfaced on the Capture Health screen. */
+        @Volatile var lastError: String? = null
+            private set
+
+        /**
+         * Starts the bubble service. Returns true if the start request was
+         * accepted. Falls back to a plain startService (valid while the app
+         * is in the foreground) if the foreground-service start is refused,
+         * and records the reason either way — never fails silently.
+         */
+        fun start(context: Context): Boolean {
             val intent = Intent(context, BubbleService::class.java).setAction(ACTION_START)
-            try {
+            return try {
                 ContextCompat.startForegroundService(context, intent)
+                true
             } catch (e: Exception) {
-                // Background-start restrictions; health screen explains.
+                try {
+                    context.startService(intent)
+                    true
+                } catch (e2: Exception) {
+                    lastError = "Couldn't start the bubble: " +
+                        (e2.message ?: e.message ?: e2.javaClass.simpleName)
+                    false
+                }
             }
         }
 
